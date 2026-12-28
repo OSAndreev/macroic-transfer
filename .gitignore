@@ -27,3 +27,10 @@ outputs
 checkpoints/
 lightning_logs/
 research/validation.ipynb
+
+# MacroIC transfer experiment. Commit only the curated CSV fixtures.
+!transfer/results/*.csv
+/transfer/generated/
+/transfer/results/checked.json
+.ruff_cache/
+.DS_Store
