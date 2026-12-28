@@ -1,52 +1,63 @@
-# Useful Commands
-1. Start with `make setup-python`. After this step you will have a virtual envirnoment with all packages.
-2. Install octave (`brew install octave && octave --gui`) + dynare (`brew install dynare`) and install in octave required packages `pkg install -forge io statistics`.
-3. Set correct `DYNARE_PATH=/opt/homebrew/opt/dynare/lib/dynare/matlab` in env.
-4. Try to build exp dataset: `make dataset`
-5. To run test pipeline: `make pipeline-exp`
-6*. To generate data for a specific environment run python command (an example):\
-```python lib/data/generate_data.py --env_class lib.envs.rbc.RBCEnv --num_steps 1000 --discount_rate 0.98```
-7. Score a checkpoint per environment against persistence and an in-context least-squares oracle, and check whether it uses its context (history time-shuffled / cut to 2 steps):\
-```python -m lib.evaluation --checkpoint checkpoints/<run>/last.ckpt --data <dir of processed episode parquets> --context-diagnostics --bootstrap 200```
-8. Fast invariants of the data -> model pipeline (dataset alignment, causality, rewards, evaluation): `pixi run test`.
+# MacroIC · Прогноз решений в новой модели экономики
 
-## Project Organization
+[Постер A1](transfer/docs/MacroIC-poster-A1.pdf) · [Научная записка, 5 страниц](transfer/docs/MacroIC-note.pdf) · [Слайды](transfer/docs/MacroIC-slides.pdf) · [Методика и код](transfer/README.md) · [Таблицы](transfer/results/README.md)
 
-```
-├── Makefile           <- Makefile with convenience commands like `make setup`.
-├── README.md          <- The top-level README for developers using this project.
-├── data
-│   ├── processed      <- Processed datasets ready for RL experiment (contains train/ and val/ subdirectories).
-│   ├── interim        <- Those tracks that were matched with Dynare and the logs
-│   │                     for those that were not matched.
-│   └── raw            <- Raw generated tracks.
-│
-├── examples           <- Jupyter notebooks guides.
-│
-├── pyproject.toml     <- Project configuration file with package metadata for lib.
-│
-├── docs               <- Documentation.
-│
-├── lib
-│   ├── __init__.py             <- Makes lib a Python module
-│   ├── config.py               <- Store useful variables and configuration
-│   ├── dataset.py              <- Scripts to generate raw tracks
-│   ├── dataset_process.py      <- Code to prepare tracks for RL algo training
-│   ├── utility_funcs.py        <- Store economical utility functions
-│   ├── validation.py           <- Code to compare RL environments to Dynare
-│   ├── train.py                <- Code to train a model
-│   ├── predict.py              <- Code to run trained model on a test set
-│   ├── models                  <- ML-models Classes
-│   └── plots.py                <- Code to create visualizations
-│
-├── conf                        <- Hydra configuration files.
-│   ├── config.yaml             <- Main configuration file with the main hyperparameters.
-│   └── env                     <- Directory to store environment-specific configuration files.
-│       ├── rbc.yaml            <- RBCEnv configuration file.
-│       ├── ncg.yaml            <- NCGEnv configuration file.
-│       └── marl_macroeconomics.yaml <- MARLMacroeconomicEnv configuration file.
-│
-└── clearml.conf                <- clearml configuration file with credentials
+Представим, что домохозяйство решает, сколько потратить в этом месяце. Мы видим часть экономических показателей и знаем прошлые решения. Можно ли точнее предсказать следующее решение, если заранее изучить поведение экспертов в других моделях экономики?
+
+На восьми тестовых моделях адаптивная Ridge снизила ошибку на **12,19%** относительно обычной Ridge. Почти весь выигрыш дал новый способ оценивать регрессию по истории самой экономики. Вклад обучения на других моделях оказался заметнее в отдельном эксперименте, когда известны всего три прошлых решения.
+
+## Как проверить числа
+
+Из корня репозитория запустите одну команду. Хватит Python 3.9+ без дополнительных пакетов.
+
+```bash
+python3 transfer/results/check.py
 ```
 
---------
+Скрипт собирает обе таблицы из результатов по отдельным экономикам. Для повторного обучения, расчёта прогнозов и доверительных интервалов есть [отдельная инструкция](transfer/README.md#воспроизведение).
+
+## 1. Насколько улучшился прогноз на восьми тестовых моделях
+
+Я сохранил разбиение MacroIC и режим частичной наблюдаемости. Общие веса обучил на 27 других моделях, затем зафиксировал. На каждом шаге в тестовой экономике заново оценивал коэффициенты Ridge по доступной к этому моменту истории. Так же адаптируется обычная Ridge.
+
+| Метод | Ошибка G ↓ | Снижение ошибки относительно Ridge |
+|:---|---:|---:|
+| Повтор последнего действия | 1,000000 | −38,51% |
+| Трансформер и две Ridge | 0,829527 | −14,89% |
+| Обычная Ridge | 0,721990 | 0,00% |
+| Трансформер по переменным | 0,698981 | 3,19% |
+| FixedPrior Ridge | 0,676789 | 6,26% |
+| Адаптивная Ridge без общих весов | 0,634366 | 12,14% |
+| **Адаптивная Ridge с 46 общими весами** | **0,634015** | **12,19%** |
+
+Для каждого трансформера приведено среднее по пяти запускам. Объёмы обучения различались. Величина G показывает ошибку относительно повтора предыдущего решения. Каждая экономика имеет одинаковый вес. [Формула и исходные значения](transfer/results/README.md#восемь-тестовых-моделей).
+
+<img src="transfer/docs/04-test.svg" alt="Снижение ошибки относительно Ridge по всем восьми моделям с парными 95%-ми интервалами. От 2,56% в OLG до 20,28% в García-Cicco." width="700">
+
+**Что изменилось в регрессии.** Обычная Ridge оценивает, как меняется действие при изменении показателей. В адаптивной версии важен ещё и уровень самого действия. Если при похожих условиях расходы обычно были около 10, а в прошлом месяце выросли до 13, прогноз может частично вернуться к 10. Насколько полезен такой сдвиг, видно по прошлым ошибкам.
+
+Четыре общих веса управляют силой сдвига. Ещё 42 веса корректируют прогноз по признакам истории. Если отключить оба блока, снижение ошибки относительно Ridge сохраняется на уровне 12,14%. Включение весов дополнительно уменьшает ошибку локальной версии на **0,055%**. [Схема обеих архитектур на странице 2](transfer/docs/MacroIC-note.pdf#page=2).
+
+Сравнение охватывает 1 600 траекторий по восемь окон длиной 50 шагов. Парный 95%-й интервал снижения ошибки относительно Ridge составляет 11,71–12,65%. Выигрыш есть во всех восьми моделях. В Aguiar–Gopinath сильнее оказался FixedPrior, а в модели с госрасходами точнее было просто повторить последнее решение.
+
+## 2. Когда помогает опыт других экономик
+
+Для этого опыта я взял следующую версию метода и отдельно проверил перенос между тремя семействами из 27 моделей. Каждый раз обучал общие параметры на двух семействах и проверял на третьем. Целевое действие оставалось тем же. Менялось число прошлых решений, доступных обеим версиям.
+
+| Известных решений | Снижение ошибки за счёт переноса | 95%-й интервал | Моделей с улучшением |
+|---:|---:|---:|---:|
+| 3 | **1,23%** | 1,10–1,39% | 21 из 27 |
+| 4 | 0,53% | 0,47–0,58% | 19 из 27 |
+| 8 | 0,04% | 0,02–0,07% | 19 из 27 |
+| 16 | 0,09% | 0,05–0,13% | 19 из 27 |
+| Вся доступная история | **0,12%** | 0,08–0,15% | 21 из 27 |
+
+Это повтор на 8 940 других траекториях тех же моделей. База сравнения в каждой строке — локальная версия с такой же длиной истории. При трёх и четырёх решениях включаются специальные поправки. Если их убрать, при трёх решениях перенос увеличивает ошибку на 0,08%. [Первый опыт и повтор](transfer/docs/06-history.svg) · [Разбивка по семействам](transfer/docs/07-families.svg).
+
+**Границы вывода.** Результаты прежних экспериментов на восьми тестовых моделях были известны при разработке. Эти модели исключены из обучения общих весов. Второй опыт использует модели, на которых шла разработка. Расширенную версию на восьми не оценивал. Интервалы в обоих опытах описывают разброс по траекториям при фиксированном наборе экономик.
+
+---
+
+Работа Олега Андреева, Университет ИТМО, AI Talent Hub. Основа — [marl-macro-modeling, версия b73a424](https://github.com/Alexponomarev7/marl-macro-modeling/tree/b73a424623e658d43f8234120308614667318038). История проекта сохранена. [Исходный README](README.upstream.md) описывает симуляторы и обучение исходных моделей. Мои эксперименты и материалы находятся в [transfer/](transfer/).
+
+Материалы для закрытого обсуждения с научным руководителем.
